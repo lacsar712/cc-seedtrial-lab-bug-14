@@ -42,22 +42,40 @@ def list_certs(authorization: AuthHeader, season_id: int | None = None):
     with connect() as conn:
         if season_id:
             rows = conn.execute(
-                """SELECT c.*, v.code AS variety_code, v.name AS variety_name, ts.code AS season_code
+                """SELECT c.*, v.code AS variety_code, v.name AS variety_name, ts.code AS season_code,
+                          d.status AS dus_status, d.sealed_at AS dus_sealed_at,
+                          d.sealed_by AS dus_sealed_by
                    FROM certificates c
                    JOIN varieties v ON v.id=c.variety_id
                    JOIN trial_seasons ts ON ts.id=c.season_id
+                   LEFT JOIN dus_reviews d ON d.id=c.dus_id
                    WHERE c.season_id=? ORDER BY c.id DESC""",
                 (season_id,),
             ).fetchall()
         else:
             rows = conn.execute(
-                """SELECT c.*, v.code AS variety_code, v.name AS variety_name, ts.code AS season_code
+                """SELECT c.*, v.code AS variety_code, v.name AS variety_name, ts.code AS season_code,
+                          d.status AS dus_status, d.sealed_at AS dus_sealed_at,
+                          d.sealed_by AS dus_sealed_by
                    FROM certificates c
                    JOIN varieties v ON v.id=c.variety_id
                    JOIN trial_seasons ts ON ts.id=c.season_id
+                   LEFT JOIN dus_reviews d ON d.id=c.dus_id
                    ORDER BY c.id DESC LIMIT 200"""
             ).fetchall()
-    return {"items": [decorate_cert_item(dict(r)) for r in rows]}
+        items = []
+        for r in rows:
+            item = decorate_cert_item(dict(r))
+            # 同事务口径对账：formal 证可发证当且仅当回指的 DUS 仍封存且封存戳完整。
+            dus_sealed = item.get("dus_status") == "sealed"
+            seal_intact = bool(
+                dus_sealed and item.get("dus_sealed_at") and item.get("dus_sealed_by")
+            )
+            item["dus_sealed"] = dus_sealed
+            item["seal_intact"] = seal_intact
+            item["issuable"] = bool(item["cert_kind"] == "formal" and seal_intact)
+            items.append(item)
+    return {"items": items}
 
 
 @router.post("/api/certificates/draft")

@@ -11,6 +11,7 @@ from db import connect, now_iso, write_audit, write_history
 from models import DUS_PILLARS, score_ok
 from i18n_labels import decorate_dus_item
 from season_rules import assert_ready_for_dus_seal
+from audit_svc import allow_sealed_edit
 
 router = APIRouter(tags=["dus"])
 
@@ -67,13 +68,43 @@ def upsert_review(body: DusIn, authorization: AuthHeader):
         status = "rejected"
     with connect() as conn:
         exists = conn.execute(
-            "SELECT id, status FROM dus_reviews WHERE season_id=? AND variety_id=?",
+            "SELECT id, status, specificity, uniformity, stability, sealed_at, sealed_by "
+            "FROM dus_reviews WHERE season_id=? AND variety_id=?",
             (body.season_id, body.variety_id),
         ).fetchone()
         if exists and exists["status"] == "sealed":
-            pass
+            # 甲路径：已封存态与改分请求在同一事务内互斥。
+            # 同事务核对封存戳与审查分——封存戳在位即禁止任何改口，
+            # 事务在写入前整体失败，正式审查分册零脏改，只留一条互斥拒写痕。
+            if not allow_sealed_edit(conn, exists):
+                write_audit(
+                    conn,
+                    user,
+                    "封存改分互斥",
+                    f"dus:{exists['id']}",
+                    {
+                        "reason": "DUS已封存，禁止改口",
+                        "sealed_at": exists["sealed_at"],
+                        "sealed_by": exists["sealed_by"],
+                        "rejected_pillars": {
+                            "specificity": body.specificity,
+                            "uniformity": body.uniformity,
+                            "stability": body.stability,
+                        },
+                    },
+                )
+                conn.commit()
+                raise HTTPException(409, "DUS 已封存，审查分禁止改口")
         payload = json.dumps(detail, ensure_ascii=False)
         if exists:
+            # 审查中/未通过的合法改口：逐柱留字段级变更痕，避免改分痕撕裂。
+            for pillar in DUS_PILLARS:
+                old_v = float(exists[pillar])
+                new_v = float(getattr(body, pillar))
+                if old_v != new_v:
+                    write_history(
+                        conn, "dus_reviews", exists["id"], pillar, old_v, new_v, user
+                    )
             conn.execute(
                 """UPDATE dus_reviews SET specificity=?, uniformity=?, stability=?, status=?,
                    detail_json=?, sealed_at=NULL, sealed_by=NULL WHERE id=?""",

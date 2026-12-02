@@ -24,9 +24,10 @@ export const certView = `
       <tr v-for="c in certificates" :key="c.id" :class="c.cert_kind">
         <td>{{ c.cert_no || '—' }}</td><td>{{ c.season_code }}</td><td>{{ c.variety_name }}</td>
         <td>
-          <span class="pill" :class="c.cert_kind==='formal'?'ok':(c.cert_kind==='voided'?'warn':'warn')">
+          <span class="pill" :class="c.cert_kind==='formal'?(c.issuable?'ok':'bad'):(c.cert_kind==='voided'?'warn':'warn')">
             {{ c.kind_label || (c.cert_kind==='formal'?'正式证':(c.cert_kind==='draft'?'影子草案':'已作废')) }}
           </span>
+          <span class="pill bad" v-if="c.cert_kind==='formal' && !c.issuable">封存已撕·不可视作有效发证</span>
         </td>
         <td>{{ c.conclusion }}</td><td class="muted">{{ c.created_by }}</td>
       </tr>

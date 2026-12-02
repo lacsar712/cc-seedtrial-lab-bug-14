@@ -28,7 +28,12 @@ def list_locks(authorization: AuthHeader):
 @router.post("/api/locks/acquire")
 def acquire(body: LockIn, authorization: AuthHeader):
     user = require_dispatcher(authorization)
-    with connect() as conn:
+    # 占位键「封存改分互斥」等行级争用一律走写事务原子互斥：
+    # BEGIN IMMEDIATE 先拿库级写锁，SELECT-then-INSERT 在事务内串行，
+    # 两个会话同键并发时恰有一路胜出，败方只记争用痕并收 409。
+    conn = connect()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
         busy = conn.execute(
             "SELECT holder FROM row_locks WHERE lock_key=?", (body.lock_key,)
         ).fetchone()
@@ -45,6 +50,13 @@ def acquire(body: LockIn, authorization: AuthHeader):
         )
         write_audit(conn, user, "获取锁", body.lock_key, {})
         conn.commit()
+    except HTTPException:
+        raise
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
     return {"lock_key": body.lock_key, "holder": user}
 
 

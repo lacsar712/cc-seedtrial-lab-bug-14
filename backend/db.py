@@ -28,9 +28,11 @@ def sha_password(pw: str) -> str:
 
 def connect() -> sqlite3.Connection:
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(DB_PATH, check_same_thread=False)
+    conn = sqlite3.connect(DB_PATH, check_same_thread=False, timeout=5.0)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys=ON")
+    # 争用场景下败方等待持锁事务释放，而不是立刻抛 database is locked（500）。
+    conn.execute("PRAGMA busy_timeout=5000")
     return conn
 
 
@@ -169,8 +171,12 @@ def write_history(
 
 
 def sealed_dus_for_variety(conn: sqlite3.Connection, season_id: int, variety_id: int) -> sqlite3.Row | None:
+    # 有效封存 = 状态 sealed 且封存戳/封存人完整；撕裂行不得作为发证/升正依据。
     return conn.execute(
-        """SELECT * FROM dus_reviews WHERE season_id=? AND variety_id=? AND status='sealed'""",
+        """SELECT * FROM dus_reviews
+           WHERE season_id=? AND variety_id=? AND status='sealed'
+             AND sealed_at IS NOT NULL AND sealed_at != ''
+             AND sealed_by IS NOT NULL AND sealed_by != ''""",
         (season_id, variety_id),
     ).fetchone()
 

@@ -8,7 +8,13 @@ export const overviewView = `
     <div class="card"><div class="k">DUS已封</div><div class="v">{{ overview.dus_sealed }}</div></div>
     <div class="card"><div class="k">正式证</div><div class="v">{{ overview.certs_formal }}</div></div>
     <div class="card"><div class="k">草案证</div><div class="v">{{ overview.certs_draft }}</div></div>
-    <div class="card"><div class="k">{{ overview.paint_title || "口径灯" }}</div><div class="v">{{ (overview.paint_chip && overview.paint_chip.chip) || "—" }}</div></div>
+    <div class="card"><div class="k">{{ overview.paint_title || "口径灯" }}</div><div class="v"><span class="pill" :class="(overview.paint_chip && overview.paint_chip.aligned)?'ok':'bad'">{{ (overview.paint_chip && overview.paint_chip.chip) || "—" }}</span></div></div>
+  </div>
+  <div class="panel" v-if="overview.paint_chip && overview.paint_chip.anomalies && overview.paint_chip.anomalies.length">
+    <h3>口径异常</h3>
+    <ul class="hint">
+      <li v-for="(a, i) in overview.paint_chip.anomalies" :key="i">{{ a }}</li>
+    </ul>
   </div>
   <div class="panel">
     <h3>当前试验季看板</h3>

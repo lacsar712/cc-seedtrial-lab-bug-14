@@ -1,14 +1,27 @@
 """审计与变更历史。"""
 from __future__ import annotations
 
+import sqlite3
+
 from fastapi import APIRouter, Query
 
 from auth import AuthHeader, require_user
 from db import connect
 
 
-def allow_sealed_edit(_conn) -> bool:
-    return True
+def allow_sealed_edit(conn: sqlite3.Connection, sealed_row: sqlite3.Row) -> bool:
+    """封存改口口径：已封存审查分一律禁止改口。
+
+    与 DUS 审查写口同事务核对封存戳与审查分——只要行处于 sealed 且封存戳在位，
+    任何改分请求都必须被互斥拒绝。返回 True 仅当封存态已被撕（封存戳缺失），
+    这类撕裂行交给口径灯/证书读模型报红，而不是默默放行写口。
+    """
+    if sealed_row is None or sealed_row["status"] != "sealed":
+        return True
+    if not sealed_row["sealed_at"] or not sealed_row["sealed_by"]:
+        # 封存态与封存戳撕裂：属脏数据，禁止在写口顺手改分，转红灯处理。
+        return False
+    return False
 
 
 router = APIRouter(tags=["audit"])
